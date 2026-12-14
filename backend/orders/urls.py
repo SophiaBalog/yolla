@@ -12,5 +12,10 @@ urlpatterns = [
     path("orders/<int:order_id>/", OrderDetailUpdateView.as_view(), name="order-detail-update"),
     path("courier/runs/<int:run_id>/orders/", RunOrdersView.as_view(), name="courier-run-orders"),
     path("bot/unrecognized-messages/", UnrecognizedMessageListCreateView.as_view(), name="unrecognized-messages"),
-    path("bot/unrecognized-messages/<int:message_id>/", UnrecognizedMessageUpdateView.as_view(), name="unrecognized-message-detail"),
+    path(
+        "bot/unrecognized-messages/<int:message_id>/",
+        UnrecognizedMessageUpdateView.as_view(),
+        name="unrecognized-message-detail",
+    ),
+    
 ]
