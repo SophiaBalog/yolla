@@ -2,6 +2,18 @@ from rest_framework import serializers
 from .models import BotUnrecognizedMessage, Order, Payment
 
 
+class BlankToNoneMixin:
+    blank_to_none_fields: tuple[str, ...] = ()
+
+    def to_internal_value(self, data):
+        mutable = data.copy() if hasattr(data, "copy") else dict(data)
+        for field_name in self.blank_to_none_fields:
+            if field_name in mutable and isinstance(mutable[field_name], str):
+                if mutable[field_name].strip() == "":
+                    mutable[field_name] = None
+        return super().to_internal_value(mutable)
+
+
 class PaymentSerializer(serializers.ModelSerializer):
     class Meta:
         model = Payment
@@ -44,7 +56,17 @@ class OrderSerializer(serializers.ModelSerializer):
         read_only_fields = ["order_id", "total_amount", "created_at", "updated_at"]
 
 
-class OrderCreateSerializer(serializers.Serializer):
+class OrderCreateSerializer(BlankToNoneMixin, serializers.Serializer):
+    blank_to_none_fields = (
+        "telegram_id",
+        "viber_id",
+        "phone_number",
+        "full_name",
+        "delivery_address",
+        "comment",
+        "external_payment_id",
+    )
+
     source_bot = serializers.ChoiceField(choices=Order.SourceBot.choices)
     telegram_id = serializers.CharField(max_length=64, required=False, allow_blank=True, allow_null=True)
     viber_id = serializers.CharField(max_length=64, required=False, allow_blank=True, allow_null=True)
@@ -69,7 +91,9 @@ class OrderCreateSerializer(serializers.Serializer):
         return attrs
 
 
-class OrderUpdateSerializer(serializers.ModelSerializer):
+class OrderUpdateSerializer(BlankToNoneMixin, serializers.ModelSerializer):
+    blank_to_none_fields = ("delivery_address", "admin_note")
+
     class Meta:
         model = Order
         fields = [
@@ -101,9 +125,10 @@ class CourierRunOrderSerializer(serializers.ModelSerializer):
         ]
 
     def get_payment(self, obj: Order) -> dict | None:
-        latest_payment = obj.payments.order_by("-payment_id").first()
-        if not latest_payment:
+        payments = list(obj.payments.all())
+        if not payments:
             return None
+        latest_payment = max(payments, key=lambda p: p.payment_id)
         return {
             "method": latest_payment.method,
             "status": latest_payment.status,
@@ -126,4 +151,15 @@ class UnrecognizedMessageSerializer(serializers.ModelSerializer):
             "created_at",
             "resolved_at",
         ]
-        read_only_fields = ["message_id", "created_at"]
+        read_only_fields = ["message_id", "created_at", "resolved_at"]
+
+    def validate(self, attrs):
+        status_val = attrs.get("status", getattr(self.instance, "status", BotUnrecognizedMessage.Status.NEW))
+        resolved_order = attrs.get("resolved_order", getattr(self.instance, "resolved_order", None))
+        if status_val == BotUnrecognizedMessage.Status.CONVERTED_TO_ORDER and not resolved_order:
+            raise serializers.ValidationError(
+                {"resolved_order": "Для статусу 'converted_to_order' необхідно вказати resolved_order."}
+            )
+        return attrs
+
+    

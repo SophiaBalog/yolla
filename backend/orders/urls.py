@@ -1,5 +1,6 @@
 from django.urls import path
 from .views import (
+    KitchenFinanceReportView,
     OrderDetailUpdateView,
     OrderListCreateView,
     RunOrdersView,
@@ -21,4 +22,5 @@ urlpatterns = [
         UnrecognizedMessageUpdateView.as_view(),
         name="unrecognized-message-detail",
     ),
+    path("reports/kitchen-finance/", KitchenFinanceReportView.as_view(), name="kitchen-finance-report"),
 ]
