@@ -311,10 +311,8 @@ async def main() -> None:
 
         sess["cart"] = cart
         sess["catalog_cache"] = catalog_cache
-        sess.pop("delivery_type", None)
-        sess.pop("delivery_run_id", None)
-        sess.pop("delivery_address", None)
-        sess.pop("phone_number", None)
+        for k in ("delivery_type", "delivery_run_id", "delivery_address", "phone_number"):
+            sess.pop(k, None)
 
         header = "🍽 <b>Меню «Піца Йола» (Львів)</b>"
         if menu_date:
@@ -336,9 +334,9 @@ async def main() -> None:
             sessions[chat_id] = {}
             return
 
+        order_data: dict = {}
         order_items = {str(x["id"]): int(x["qty"]) for x in (cart.get("items") or [])}
         order_combos = {str(x["id"]): int(x["qty"]) for x in (cart.get("combos") or [])}
-        order_data: dict = {}
         if order_items:
             order_data["items"] = order_items
         if order_combos:
@@ -368,19 +366,21 @@ async def main() -> None:
         if status_code in (200, 201):
             order_id = resp_data.get("order_id") or resp_data.get("id") or "—"
             total_amount = resp_data.get("total_amount", "—")
-            status_label = resp_data.get("status", "created")
+            status_label = resp_data.get("status", "new")
+            payment_status = resp_data.get("payment_status", "pending")
             sessions[chat_id] = {}
             await tg.send_message(
                 chat_id,
                 f"✅ Замовлення <b>#{order_id}</b> створено!\n"
                 f"💰 Сума: <b>{total_amount} грн</b>\n"
-                f"📌 Статус: <b>{status_label}</b>",
+                f"📌 Статус замовлення: <b>{status_label}</b>\n"
+                f"💳 Статус оплати: <b>{payment_status}</b>",
             )
         else:
-            detail = resp_data.get("detail") or resp_data or "Помилка валідації даних"
+            detail = resp_data.get("detail") if isinstance(resp_data, dict) else resp_data
             await tg.send_message(
                 chat_id,
-                f"⚠️ Не вдалося оформити замовлення ({status_code}):\n<code>{detail}</code>",
+                f"⚠️ Не вдалося оформити замовлення ({status_code}):\n<code>{detail or 'Помилка запиту'}</code>",
             )
 
     while True:
