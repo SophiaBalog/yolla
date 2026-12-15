@@ -1,6 +1,6 @@
 # Python / Django
 backend/.venv/
-backend/.env
+.env
 **/__pycache__/
 *.py[cod]
 backend/db.sqlite3
