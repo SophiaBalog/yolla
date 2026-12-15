@@ -1,4 +1,4 @@
-from decimal import Decimal
+from decimal import Decimal, DecimalException
 from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
@@ -19,6 +19,11 @@ def get_or_create_customer_from_payload(data: dict) -> Customer:
         lookup |= Q(viber_id=data["viber_id"])
     if data.get("phone_number"):
         lookup |= Q(phone_number=data["phone_number"])
+
+    if not lookup:
+        raise OrderValidationError(
+            "Вкажіть хоча б один ідентифікатор клієнта: telegram_id, viber_id або phone_number."
+        )
 
     customer = Customer.objects.filter(lookup).first()
     if not customer:
@@ -59,34 +64,53 @@ def calculate_order_total(menu_data: dict, order_data: dict) -> Decimal:
     Очікує в menu_data словники 'items' та 'combos' з ціною 'price',
     а в order_data — списки 'items' та 'combos' з {'id': ..., 'qty': ...}.
     """
-    total = Decimal("0.00")
-    menu_items = menu_data.get("items", {})
-    menu_combos = menu_data.get("combos", {})
+    if not isinstance(menu_data, dict) or not isinstance(order_data, dict):
+        raise OrderValidationError("Некоректний формат даних меню або замовлення.")
 
-    for item in order_data.get("items", []):
-        item_id = str(item.get("id"))
+    total = Decimal("0.00")
+    menu_items = menu_data.get("items") or {}
+    menu_combos = menu_data.get("combos") or {}
+
+    for item in order_data.get("items") or []:
+        if not isinstance(item, dict) or item.get("id") is None:
+            raise OrderValidationError("Некоректна позиція в order_data.")
+        item_id = str(item["id"])
         entry = menu_items.get(item_id)
-        if not entry or "price" not in entry:
+        if not isinstance(entry, dict) or "price" not in entry:
             raise OrderValidationError(f"Позицію '{item_id}' не знайдено в денному меню.")
-        qty = int(item.get("qty", 0))
+        try:
+            qty = int(item.get("qty", 0))
+            price = Decimal(str(entry["price"]))
+        except (TypeError, ValueError, DecimalException) as exc:
+            raise OrderValidationError(f"Некоректна кількість або ціна для позиції '{item_id}'.") from exc
         if qty <= 0:
             raise OrderValidationError("Кількість позиції має бути більшою за 0.")
-        total += Decimal(str(entry["price"])) * qty
+        total += price * qty
 
-    for combo in order_data.get("combos", []):
-        combo_id = str(combo.get("id"))
+    for combo in order_data.get("combos") or []:
+        if not isinstance(combo, dict) or combo.get("id") is None:
+            raise OrderValidationError("Некоректне комбо в order_data.")
+        combo_id = str(combo["id"])
         entry = menu_combos.get(combo_id)
-        if not entry or "price" not in entry:
+        if not isinstance(entry, dict) or "price" not in entry:
             raise OrderValidationError(f"Комбо '{combo_id}' не знайдено в денному меню.")
-        qty = int(combo.get("qty", 0))
+        try:
+            qty = int(combo.get("qty", 0))
+            price = Decimal(str(entry["price"]))
+        except (TypeError, ValueError, DecimalException) as exc:
+            raise OrderValidationError(f"Некоректна кількість або ціна для комбо '{combo_id}'.") from exc
         if qty <= 0:
             raise OrderValidationError("Кількість комбо має бути більшою за 0.")
-        total += Decimal(str(entry["price"])) * qty
+        total += price * qty
 
     return total.quantize(Decimal("0.01"))
 
 
-def validate_and_lock_run(delivery_run_id: int | None, delivery_type: str) -> DeliveryRun | None:
+def validate_and_lock_run(
+    delivery_run_id: int | None,
+    delivery_type: str,
+    daily_menu: DailyMenu,
+) -> DeliveryRun | None:
     if delivery_type == Order.DeliveryType.PICKUP:
         return None
 
@@ -96,6 +120,9 @@ def validate_and_lock_run(delivery_run_id: int | None, delivery_type: str) -> De
     run = DeliveryRun.objects.select_for_update().filter(pk=delivery_run_id).first()
     if not run:
         raise OrderValidationError("Рейс доставки не знайдено.")
+
+    if run.run_date != daily_menu.menu_date:
+        raise OrderValidationError("Дата рейсу не збігається з датою обраного меню.")
 
     if run.status != DeliveryRun.Status.OPEN:
         raise OrderValidationError("Прийом замовлень на цей рейс уже закрито.")
@@ -128,10 +155,14 @@ def create_order_with_payment(
     if not daily_menu.is_active:
         raise OrderValidationError("Обране денне меню неактивне.")
 
-    if delivery_type == Order.DeliveryType.DELIVERY and not delivery_address:
+    if delivery_type == Order.DeliveryType.DELIVERY and not (delivery_address and delivery_address.strip()):
         raise OrderValidationError("Для доставки необхідно вказати адресу.")
 
-    run = validate_and_lock_run(delivery_run_id=delivery_run_id, delivery_type=delivery_type)
+    run = validate_and_lock_run(
+        delivery_run_id=delivery_run_id,
+        delivery_type=delivery_type,
+        daily_menu=daily_menu,
+    )
     total_amount = calculate_order_total(menu_data=daily_menu.menu_data, order_data=order_data)
 
     if external_payment_id:
@@ -149,7 +180,7 @@ def create_order_with_payment(
         delivery_run=run,
         source_bot=source_bot,
         delivery_type=delivery_type,
-        delivery_address=delivery_address if delivery_type == Order.DeliveryType.DELIVERY else None,
+        delivery_address=delivery_address.strip() if delivery_type == Order.DeliveryType.DELIVERY else None,
         order_data=order_data,
         total_amount=total_amount,
         comment=comment,

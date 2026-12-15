@@ -7,6 +7,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 from catalog.models import DailyMenu, DeliveryRun
 from .models import BotUnrecognizedMessage, Order
+from catalog.services import resolve_target_menu_date
 from .serializers import (
     CourierRunOrderSerializer,
     OrderCreateSerializer,
@@ -47,10 +48,16 @@ class OrderListCreateView(APIView):
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data
 
-        daily_menu = DailyMenu.objects.filter(pk=data["daily_menu_id"]).first()
+        menu_id = data.get("daily_menu_id")
+        if menu_id:
+            daily_menu = DailyMenu.objects.filter(pk=menu_id).first()
+        else:
+            target_date, _ = resolve_target_menu_date()
+            daily_menu = DailyMenu.objects.filter(menu_date=target_date, is_active=True).first()
+
         if not daily_menu:
             return Response(
-                {"detail": "Денне меню не знайдено."},
+                {"detail": "Активне денне меню не знайдено."},
                 status=status.HTTP_404_NOT_FOUND,
             )
 

@@ -51,7 +51,7 @@ class OrderCreateSerializer(serializers.Serializer):
     phone_number = serializers.CharField(max_length=20, required=False, allow_blank=True, allow_null=True)
     full_name = serializers.CharField(max_length=100, required=False, allow_blank=True, allow_null=True)
 
-    daily_menu_id = serializers.IntegerField()
+    daily_menu_id = serializers.IntegerField(required=False, allow_null=True)
     delivery_run_id = serializers.IntegerField(required=False, allow_null=True)
     delivery_type = serializers.ChoiceField(choices=Order.DeliveryType.choices)
     delivery_address = serializers.CharField(max_length=255, required=False, allow_blank=True, allow_null=True)

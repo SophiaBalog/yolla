@@ -1,6 +1,9 @@
-from datetime import date
 from django.db.models import Count, Q, QuerySet
 from .models import DailyMenu, DeliveryRun, DeliveryZone
+from datetime import date, time, timedelta
+from django.utils import timezone
+
+NEXT_DAY_SWITCH_TIME = time(17, 0) 
 
 
 def get_active_menu_for_date(target_date: date | None = None) -> DailyMenu | None:
@@ -40,3 +43,33 @@ def get_delivery_runs(
         queryset = queryset.filter(courier_id=courier_id)
 
     return queryset
+
+
+
+def resolve_target_menu_date(requested_date: date | None = None) -> tuple[date, bool]:
+    """
+    Визначає актуальну дату меню/замовлення.
+    Повертає (target_date, switched_to_tomorrow).
+    """
+    if requested_date is not None:
+        return requested_date, False
+
+    now_local = timezone.localtime()
+    today = now_local.date()
+
+    if now_local.time() >= NEXT_DAY_SWITCH_TIME:
+        return today + timedelta(days=1), True
+
+    today_menu_active = DailyMenu.objects.filter(menu_date=today, is_active=True).exists()
+    has_open_runs_today = DeliveryRun.objects.filter(
+        run_date=today,
+        status=DeliveryRun.Status.OPEN,
+        cutoff_at__gt=timezone.now(),
+    ).exists()
+
+    if not today_menu_active or not has_open_runs_today:
+        tomorrow = today + timedelta(days=1)
+        if DailyMenu.objects.filter(menu_date=tomorrow, is_active=True).exists():
+            return tomorrow, True
+
+    return today, False
