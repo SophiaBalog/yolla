@@ -7,7 +7,7 @@ NEXT_DAY_SWITCH_TIME = time(17, 0)
 
 
 def get_active_menu_for_date(target_date: date | None = None) -> DailyMenu | None:
-    menu_date = target_date or date.today()
+    menu_date = target_date or timezone.localdate()
     return DailyMenu.objects.filter(menu_date=menu_date, is_active=True).first()
 
 
@@ -21,7 +21,7 @@ def get_delivery_runs(
     status: str | None = None,
     courier_id: int | None = None,
 ) -> QuerySet[DeliveryRun]:
-    run_date = target_date or date.today()
+    run_date = target_date or timezone.localdate()
 
     queryset = (
         DeliveryRun.objects.filter(run_date=run_date)
