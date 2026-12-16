@@ -3,6 +3,8 @@ from .models import DailyMenu, DeliveryRun, DeliveryZone
 
 
 class DailyMenuSerializer(serializers.ModelSerializer):
+    menu_date = serializers.DateField()
+
     class Meta:
         model = DailyMenu
         fields = [
@@ -12,6 +14,48 @@ class DailyMenuSerializer(serializers.ModelSerializer):
             "is_active",
             "created_at",
         ]
+        read_only_fields = ["daily_menu_id", "created_at"]
+
+    def validate_menu_date(self, value):
+        existing = DailyMenu.objects.filter(menu_date=value)
+        if self.instance is not None:
+            existing = existing.exclude(pk=self.instance.pk)
+        if existing.exists():
+            raise serializers.ValidationError("Меню на цю дату вже існує.")
+        return value
+
+    def validate_menu_data(self, value):
+        if not isinstance(value, dict):
+            raise serializers.ValidationError(
+                "menu_data має бути об'єктом (словником)."
+            )
+
+        for section in ("items", "combos"):
+            if section not in value:
+                continue
+
+            group = value[section]
+            if not isinstance(group, dict):
+                raise serializers.ValidationError(
+                    f"menu_data['{section}'] має бути об'єктом (словником)."
+                )
+
+            for entry_id, entry in group.items():
+                if not isinstance(entry, dict):
+                    raise serializers.ValidationError(
+                        f"Позиція '{entry_id}' у menu_data['{section}'] має бути об'єктом."
+                    )
+
+                price = entry.get("price")
+                if price is None:
+                    continue
+                if isinstance(price, bool) or not isinstance(price, (int, float)) or price < 0:
+                    raise serializers.ValidationError(
+                        f"Ціна позиції '{entry_id}' у menu_data['{section}'] "
+                        "має бути невід'ємним числом."
+                    )
+
+        return value
 
 
 class DeliveryZoneSerializer(serializers.ModelSerializer):

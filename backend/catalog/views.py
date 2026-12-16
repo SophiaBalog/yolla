@@ -1,6 +1,4 @@
-from django.shortcuts import render
-
-# Create your views here.
+from django.db import IntegrityError
 from django.utils.dateparse import parse_date
 from rest_framework import status
 from rest_framework.response import Response
@@ -31,6 +29,33 @@ class DailyMenuView(APIView):
             )
 
         return Response(DailyMenuSerializer(menu).data, status=status.HTTP_200_OK)
+
+    def post(self, request):
+        serializer = DailyMenuSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        try:
+            serializer.save()
+        except IntegrityError:
+            return Response(
+                {"detail": "Меню на цю дату вже існує."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        return Response(serializer.data, status=status.HTTP_201_CREATED)
+
+
+class DailyMenuDetailView(APIView):
+    def patch(self, request, pk):
+        menu = DailyMenu.objects.filter(pk=pk).first()
+        if not menu:
+            return Response(
+                {"detail": "Денне меню не знайдено."},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+
+        serializer = DailyMenuSerializer(menu, data=request.data, partial=True)
+        serializer.is_valid(raise_exception=True)
+        serializer.save()
+        return Response(serializer.data, status=status.HTTP_200_OK)
 
 
 class DeliveryZoneListView(APIView):

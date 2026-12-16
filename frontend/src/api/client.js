@@ -28,7 +28,9 @@ async function request(path, options = {}) {
 
   if (!res.ok) {
     const detail = data && typeof data === "object" && data.detail ? data.detail : `HTTP ${res.status}`;
-    throw new Error(detail);
+    const error = new Error(detail);
+    error.status = res.status;
+    throw error;
   }
 
   return data;
@@ -61,6 +63,18 @@ export const api = {
   },
   getMenu(date = "") {
     return request(buildUrl("/menu/", date ? { date } : {}));
+  },
+  createMenu(payload) {
+    return request(buildUrl("/menu/"), {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  },
+  updateMenu(menuId, payload) {
+    return request(buildUrl(`/menu/${menuId}/`), {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    });
   },
   getRuns(filters = {}) {
     return request(buildUrl("/runs/", filters));

@@ -3,6 +3,8 @@ import Sidebar from "./components/Sidebar";
 import OrdersPage from "./pages/OrdersPage";
 import MessagesPage from "./pages/MessagesPage";
 import OverviewPage from "./pages/OverviewPage";
+import MenuPage from "./pages/MenuPage";
+import RunsPage from "./pages/RunsPage";
 import "./index.css";
 
 function todayIso() {
@@ -10,7 +12,7 @@ function todayIso() {
 }
 
 export default function App() {
-  const [section, setSection] = useState("orders"); // "overview" | "orders" | "messages" | "menu"
+  const [section, setSection] = useState("orders"); // "overview" | "orders" | "messages" | "menu" | "runs"
   const [selectedDate, setSelectedDate] = useState(todayIso());
   const [refreshTick, setRefreshTick] = useState(0);
   const [toast, setToast] = useState("");
@@ -101,11 +103,19 @@ export default function App() {
           )}
 
           {section === "menu" && (
-            <div className="card">
-              <h1 className="page-title">Меню та рейси</h1>
-              <p className="page-subtitle">Дата: {selectedDate}</p>
-              <p className="muted">Розділ у розробці.</p>
-            </div>
+            <MenuPage
+              key={`menu-${selectedDate}-${refreshTick}`}
+              selectedDate={selectedDate}
+              onNotify={showToast}
+            />
+          )}
+
+          {section === "runs" && (
+            <RunsPage
+              key={`runs-${selectedDate}-${refreshTick}`}
+              selectedDate={selectedDate}
+              onError={showError}
+            />
           )}
         </main>
       </div>

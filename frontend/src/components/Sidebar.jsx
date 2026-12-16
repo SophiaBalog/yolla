@@ -2,7 +2,8 @@ const NAV_ITEMS = [
   { id: "overview", label: "Огляд бізнесу" },
   { id: "orders", label: "Замовлення" },
   { id: "messages", label: "Звернення з ботів" },
-  { id: "menu", label: "Меню та рейси" },
+  { id: "menu", label: "Меню" },
+  { id: "runs", label: "Рейси" },
 ];
 
 export default function Sidebar({ activeSection, onSelectSection, counts = {} }) {
