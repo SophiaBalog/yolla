@@ -46,7 +46,7 @@ INSTALLED_APPS = [
     'django.contrib.messages',
     'django.contrib.staticfiles',
     'rest_framework',
-    "corsheaders",
+    'corsheaders',
     "customers",
     "catalog",
     "orders",
@@ -56,6 +56,7 @@ INSTALLED_APPS = [
 
 MIDDLEWARE = [
     'django.middleware.security.SecurityMiddleware',
+    'corsheaders.middleware.CorsMiddleware',
     'django.contrib.sessions.middleware.SessionMiddleware',
     'django.middleware.common.CommonMiddleware',
     'django.middleware.csrf.CsrfViewMiddleware',
@@ -161,3 +162,13 @@ BOT_API_TOKEN = os.getenv("BOT_API_TOKEN", "")
 LIQPAY_PUBLIC_KEY = os.getenv("LIQPAY_PUBLIC_KEY", "")
 LIQPAY_PRIVATE_KEY = os.getenv("LIQPAY_PRIVATE_KEY", "")
 LIQPAY_ALLOW_SANDBOX = os.getenv("LIQPAY_ALLOW_SANDBOX", "0") == "1"
+
+
+raw_cors_origins = os.getenv(
+    "CORS_ALLOWED_ORIGINS")
+
+CORS_ALLOWED_ORIGINS = [
+    origin.strip()
+    for origin in raw_cors_origins.split(",")
+    if origin.strip()
+]

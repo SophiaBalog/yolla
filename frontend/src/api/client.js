@@ -1,5 +1,4 @@
-const API_BASE = (import.meta.env.BACKEND_API_URL).replace(/\/$/, "");
-
+const API_BASE = (import.meta.env.VITE_API_BASE_URL || "http://127.0.0.1:8000/api/v1")
 function buildUrl(path, params = {}) {
   const url = new URL(`${API_BASE}${path}`);
   Object.entries(params).forEach(([key, value]) => {
