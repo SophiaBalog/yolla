@@ -1,5 +1,6 @@
 import { useState } from "react";
 import OrdersPage from "./pages/OrdersPage";
+import MessagesPage from "./pages/MessagesPage"
 import "./index.css";
 
 function todayIso() {
@@ -40,6 +41,7 @@ export default function App() {
 
         <main className="content">
           <OrdersPage selectedDate={selectedDate} refreshSignal={refreshSignal} />
+          <MessagesPage />
         </main>
       </div>
     </div>
