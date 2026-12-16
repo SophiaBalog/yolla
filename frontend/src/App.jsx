@@ -2,6 +2,7 @@ import { useState } from "react";
 import Sidebar from "./components/Sidebar";
 import OrdersPage from "./pages/OrdersPage";
 import MessagesPage from "./pages/MessagesPage";
+import OverviewPage from "./pages/OverviewPage";
 import "./index.css";
 
 function todayIso() {
@@ -58,6 +59,15 @@ export default function App() {
         <main className="content">
           {toast && <div className="toast">{toast}</div>}
           {error && <div className="alert-error">{error}</div>}
+
+          {section === "overview" && (
+            <OverviewPage
+              key={`overview-${selectedDate}-${refreshTick}`}
+              selectedDate={selectedDate}
+              onNavigate={setSection}
+              onError={showError}
+            />
+          )}
 
           {section === "orders" && (
             <OrdersPage
