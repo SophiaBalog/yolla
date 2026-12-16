@@ -1,6 +1,7 @@
 import { useState } from "react";
+import Sidebar from "./components/Sidebar";
 import OrdersPage from "./pages/OrdersPage";
-import MessagesPage from "./pages/MessagesPage"
+import MessagesPage from "./pages/MessagesPage";
 import "./index.css";
 
 function todayIso() {
@@ -8,21 +9,39 @@ function todayIso() {
 }
 
 export default function App() {
+  const [section, setSection] = useState("orders"); // "overview" | "orders" | "messages" | "menu"
   const [selectedDate, setSelectedDate] = useState(todayIso());
-  const [refreshSignal, setRefreshSignal] = useState(0);
+  const [refreshTick, setRefreshTick] = useState(0);
+  const [toast, setToast] = useState("");
+  const [error, setError] = useState("");
+
+  const showToast = (msg) => {
+    setToast(msg);
+    setError("");
+    setTimeout(() => setToast(""), 3000);
+  };
+
+  const showError = (msg) => {
+    setError(msg);
+  };
+
+  const handleRefresh = () => {
+    setError("");
+    setRefreshTick((t) => t + 1);
+  };
 
   return (
     <div className="layout">
-      <aside className="sidebar">
-        <div className="brand">ПІЦА ЙОЛО</div>
-        <div className="nav-item active">Замовлення</div>
-      </aside>
+      <Sidebar activeSection={section} onSelectSection={setSection} />
 
       <div className="main-wrap">
         <header className="topbar">
-          <strong>Львів · Адмін-панель</strong>
-          <div className="topbar-controls">
-            <label className="field-inline">
+          <div>
+            <strong>Львів · Єдина система замовлень</strong>
+          </div>
+          <div className="topbar-right">
+            <span className="status-dot">● API підключено</span>
+            <label className="date-picker">
               Дата:
               <input
                 type="date"
@@ -30,18 +49,54 @@ export default function App() {
                 onChange={(e) => setSelectedDate(e.target.value)}
               />
             </label>
-            <button
-              className="btn-primary"
-              onClick={() => setRefreshSignal((n) => n + 1)}
-            >
+            <button type="button" className="btn-primary" onClick={handleRefresh}>
               Оновити
             </button>
           </div>
         </header>
 
         <main className="content">
-          <OrdersPage selectedDate={selectedDate} refreshSignal={refreshSignal} />
-          <MessagesPage />
+          {toast && <div className="toast">{toast}</div>}
+          {error && <div className="alert-error">{error}</div>}
+
+          {section === "orders" && (
+            <OrdersPage
+              key={`orders-${selectedDate}-${refreshTick}`}
+              selectedDate={selectedDate}
+              onNotify={showToast}
+              onError={showError}
+            />
+          )}
+
+          {section === "messages" && (
+            <MessagesPage
+              key={`messages-${refreshTick}`}
+              onNotify={showToast}
+              onError={showError}
+            />
+          )}
+
+          {section === "overview" && (
+            <div className="card">
+              <h1 className="page-title">Огляд бізнесу</h1>
+              <p className="page-subtitle">Дата: {selectedDate}</p>
+              <button
+                type="button"
+                className="btn-primary"
+                onClick={() => setSection("orders")}
+              >
+                Перейти до замовлень →
+              </button>
+            </div>
+          )}
+
+          {section === "menu" && (
+            <div className="card">
+              <h1 className="page-title">Меню та рейси</h1>
+              <p className="page-subtitle">Дата: {selectedDate}</p>
+              <p className="muted">Розділ у розробці.</p>
+            </div>
+          )}
         </main>
       </div>
     </div>
