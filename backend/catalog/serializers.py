@@ -55,6 +55,14 @@ class DailyMenuSerializer(serializers.ModelSerializer):
                         "має бути невід'ємним числом."
                     )
 
+                if section == "items" and "category" in entry:
+                    category = entry.get("category")
+                    if not isinstance(category, str) or not category.strip():
+                        raise serializers.ValidationError(
+                            f"Категорія страви '{entry_id}' у menu_data['items'] "
+                            "має бути непорожнім рядком."
+                        )
+
         return value
 
 

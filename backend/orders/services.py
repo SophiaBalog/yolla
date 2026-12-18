@@ -99,51 +99,176 @@ def get_or_create_customer_from_payload(data: dict) -> Customer:
     return customer
 
 
-def calculate_order_total(menu_data: dict, order_data: dict) -> Decimal:
+def _get_menu_catalog(menu_data: dict, section: str) -> dict:
+    catalog = menu_data.get(section)
+    if catalog is None:
+        return {}
+    if not isinstance(catalog, dict):
+        raise OrderValidationError(f"Некоректна структура menu_data['{section}'].")
+    return catalog
+
+
+def _parse_order_lines(order_data: dict, section: str, label_prefix: str) -> list[dict]:
+    entries = order_data.get(section)
+    if entries is None:
+        return []
+    if not isinstance(entries, list):
+        raise OrderValidationError(f"Некоректна структура order_data['{section}'].")
+
+    parsed: list[dict] = []
+    for line in entries:
+        if not isinstance(line, dict) or line.get("id") is None:
+            raise OrderValidationError(f"Некоректний рядок {label_prefix} в order_data.")
+        entry_id = _normalize_optional_str(str(line["id"]))
+        if not entry_id:
+            raise OrderValidationError(f"Порожній id {label_prefix} в order_data.")
+        qty = _parse_qty(line.get("qty"), f"{label_prefix} '{entry_id}'")
+        parsed.append({"id": entry_id, "qty": qty, "items": line.get("items")})
+    return parsed
+
+
+def _iter_combo_components(raw_items):
+    if raw_items is None:
+        return
+    if isinstance(raw_items, dict):
+        for key, value in raw_items.items():
+            if isinstance(value, list):
+                for entry in value:
+                    if isinstance(entry, dict):
+                        yield entry.get("id", entry.get("item_id")), entry.get("qty", 1)
+                    else:
+                        yield entry, 1
+            elif isinstance(value, dict):
+                if "id" in value or "item_id" in value:
+                    yield value.get("id", value.get("item_id")), value.get("qty", 1)
+                else:
+                    for sub_key, sub_value in value.items():
+                        if isinstance(sub_value, dict):
+                            yield sub_value.get("id", sub_key), sub_value.get("qty", 1)
+                        else:
+                            yield sub_key, (
+                                sub_value
+                                if isinstance(sub_value, int) and not isinstance(sub_value, bool)
+                                else 1
+                            )
+            else:
+                yield key, value if isinstance(value, int) and not isinstance(value, bool) else 1
+        return
+    if isinstance(raw_items, list):
+        for entry in raw_items:
+            if isinstance(entry, dict):
+                yield entry.get("id", entry.get("item_id")), entry.get("qty", 1)
+            else:
+                yield entry, 1
+
+
+def _json_price(price: Decimal) -> float:
+    return float(price.quantize(Decimal("0.01")))
+
+
+def _build_order_snapshot(menu_data: dict, order_data: dict) -> tuple[dict, Decimal]:
     """
-    Перераховує total_amount за серверним menu_data.
-    Очікує в menu_data словники 'items' та 'combos' з ціною 'price',
-    а в order_data — списки 'items' та 'combos' з {'id': ..., 'qty': ...}.
+    Валідує вибір позицій за серверним menu_data, будує снапшот order_data
+    та рахує total_amount.
+    - items (окремі страви) — за ціною кожної позиції з menu_data;
+    - combos — за фіксованою ціною набору з menu_data. Страви, які користувач
+      обрав у комбо, зберігаються у снапшоті, але не додаються до суми.
     """
     if not isinstance(menu_data, dict) or not isinstance(order_data, dict):
         raise OrderValidationError("Некоректний формат даних меню або замовлення.")
 
+    items_catalog = _get_menu_catalog(menu_data, "items")
+    combos_catalog = _get_menu_catalog(menu_data, "combos")
+
+    snapshot: dict = {"items": [], "combos": []}
     total = Decimal("0.00")
     lines_count = 0
 
-    for section, label_prefix in (("items", "позиції"), ("combos", "комбо")):
-        catalog = menu_data.get(section)
-        if catalog is None:
-            catalog = {}
-        if not isinstance(catalog, dict):
-            raise OrderValidationError(f"Некоректна структура menu_data['{section}'].")
+    for line in _parse_order_lines(order_data, "items", "позиції"):
+        entry_id, qty = line["id"], line["qty"]
+        menu_entry = items_catalog.get(entry_id)
+        if not isinstance(menu_entry, dict) or "price" not in menu_entry:
+            raise OrderValidationError(f"'{entry_id}' не знайдено в денному меню.")
 
-        entries = order_data.get(section)
-        if entries is None:
-            entries = []
-        if not isinstance(entries, list):
-            raise OrderValidationError(f"Некоректна структура order_data['{section}'].")
+        price = _parse_price(menu_entry["price"], f"позиції '{entry_id}'")
+        total += price * qty
+        lines_count += 1
+        snapshot["items"].append(
+            {
+                "id": entry_id,
+                "name": str(menu_entry.get("name") or entry_id),
+                "category": str(menu_entry.get("category") or "other"),
+                "price": _json_price(price),
+                "qty": qty,
+            }
+        )
 
-        for line in entries:
-            if not isinstance(line, dict) or line.get("id") is None:
-                raise OrderValidationError(f"Некоректний рядок {label_prefix} в order_data.")
-            entry_id = _normalize_optional_str(str(line["id"]))
-            if not entry_id:
-                raise OrderValidationError(f"Порожній id {label_prefix} в order_data.")
+    for line in _parse_order_lines(order_data, "combos", "комбо"):
+        entry_id, qty = line["id"], line["qty"]
+        menu_entry = combos_catalog.get(entry_id)
+        if not isinstance(menu_entry, dict) or "price" not in menu_entry:
+            raise OrderValidationError(f"'{entry_id}' не знайдено в денному меню.")
 
-            menu_entry = catalog.get(entry_id)
-            if not isinstance(menu_entry, dict) or "price" not in menu_entry:
-                raise OrderValidationError(f"'{entry_id}' не знайдено в денному меню.")
+        price = _parse_price(menu_entry["price"], f"комбо '{entry_id}'")
+        total += price * qty
+        lines_count += 1
 
-            qty = _parse_qty(line.get("qty"), f"{label_prefix} '{entry_id}'")
-            price = _parse_price(menu_entry["price"], f"{label_prefix} '{entry_id}'")
-            total += price * qty
-            lines_count += 1
+        components = []
+        for component_id, component_qty in _iter_combo_components(line.get("items")):
+            comp_id = (
+                _normalize_optional_str(str(component_id))
+                if component_id is not None
+                else None
+            )
+            if not comp_id:
+                continue
+            item_meta = items_catalog.get(comp_id)
+            if not isinstance(item_meta, dict):
+                raise OrderValidationError(
+                    f"Страву '{comp_id}' зі складу комбо '{entry_id}' не знайдено в денному меню."
+                )
+            comp_price = _parse_price(item_meta.get("price", 0), f"страви '{comp_id}'")
+            comp_qty = _parse_qty(
+                component_qty, f"страви '{comp_id}' у складі комбо '{entry_id}'"
+            )
+            components.append(
+                {
+                    "id": comp_id,
+                    "name": str(item_meta.get("name") or comp_id),
+                    "category": str(item_meta.get("category") or "other"),
+                    "price": _json_price(comp_price),
+                    "qty": comp_qty,
+                }
+            )
+
+        snapshot["combos"].append(
+            {
+                "id": entry_id,
+                "name": str(menu_entry.get("name") or entry_id),
+                "price": _json_price(price),
+                "qty": qty,
+                "items": components,
+            }
+        )
 
     if lines_count == 0:
         raise OrderValidationError("Замовлення не може бути порожнім.")
 
-    return total.quantize(Decimal("0.01"))
+    return snapshot, total.quantize(Decimal("0.01"))
+
+
+def build_order_data_snapshot(menu_data: dict, order_data: dict) -> dict:
+    snapshot, _ = _build_order_snapshot(menu_data, order_data)
+    return snapshot
+
+
+def calculate_order_total(menu_data: dict, order_data: dict) -> Decimal:
+    """
+    Розраховує total_amount за серверним menu_data.
+    Очікує в order_data списки 'items' та 'combos' з {'id': ..., 'qty': ...}.
+    """
+    _, total = _build_order_snapshot(menu_data, order_data)
+    return total
 
 
 def validate_and_lock_run(
@@ -214,7 +339,9 @@ def _create_order_with_payment_tx(
         delivery_type=delivery_type,
         daily_menu=daily_menu,
     )
-    total_amount = calculate_order_total(menu_data=daily_menu.menu_data, order_data=order_data)
+    order_snapshot, total_amount = _build_order_snapshot(
+        daily_menu.menu_data, order_data
+    )
 
     order = Order.objects.create(
         customer=customer,
@@ -223,7 +350,7 @@ def _create_order_with_payment_tx(
         source_bot=source_bot,
         delivery_type=delivery_type,
         delivery_address=normalized_address if delivery_type == Order.DeliveryType.DELIVERY else None,
-        order_data=order_data,
+        order_data=order_snapshot,
         total_amount=total_amount,
         comment=_normalize_optional_str(comment),
         status=Order.Status.NEW,
@@ -339,11 +466,11 @@ def update_order_details(*, order_id: int, validated_data: dict) -> Order:
 
     if "order_data" in validated_data:
         new_order_data = validated_data["order_data"]
-        new_total = calculate_order_total(
+        new_snapshot, new_total = _build_order_snapshot(
             menu_data=order.daily_menu.menu_data,
             order_data=new_order_data,
         )
-        order.order_data = new_order_data
+        order.order_data = new_snapshot
         order.total_amount = new_total
 
         latest_payment = order.payments.order_by("-payment_id").first()

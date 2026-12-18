@@ -6,6 +6,25 @@ from .api_client import BackendApiClient
 from .config import load_config
 
 
+CATEGORY_ORDER = ("first", "salads", "main", "sides", "drinks", "other")
+CATEGORY_LABELS = {
+    "first": "Перші страви",
+    "salads": "Салати",
+    "main": "Другі страви / Основні",
+    "sides": "Гарніри",
+    "drinks": "Напої",
+    "other": "Інше",
+}
+
+
+def _normalize_category(value) -> str:
+    return value if value in CATEGORY_LABELS else "other"
+
+
+def _category_label(category: str) -> str:
+    return CATEGORY_LABELS.get(_normalize_category(category), CATEGORY_LABELS["other"])
+
+
 class TelegramClient:
     def __init__(self, token: str, timeout: float = 35.0) -> None:
         self.base_url = f"https://api.telegram.org/bot{token}"
@@ -83,7 +102,7 @@ def _empty_cart(menu_id=None, menu_date: str | None = None) -> dict:
 
 
 def _extract_menu_catalog(raw_menu: dict) -> tuple[list[dict], list[dict], int | None, str | None]:
-    menu_id = raw_menu.get("menu_id") or raw_menu.get("id")
+    menu_id = raw_menu.get("menu_id") or raw_menu.get("daily_menu_id") or raw_menu.get("id")
     menu_date = raw_menu.get("menu_date") or raw_menu.get("date")
     menu_data = raw_menu.get("menu_data") if isinstance(raw_menu.get("menu_data"), dict) else raw_menu
 
@@ -98,6 +117,7 @@ def _extract_menu_catalog(raw_menu: dict) -> tuple[list[dict], list[dict], int |
                     "id": str(v.get("id") or k),
                     "name": v.get("name") or str(k),
                     "price": Decimal(str(v.get("price", "0"))),
+                    "category": _normalize_category(v.get("category")),
                 })
     elif isinstance(raw_items, list):
         for v in raw_items:
@@ -106,6 +126,7 @@ def _extract_menu_catalog(raw_menu: dict) -> tuple[list[dict], list[dict], int |
                     "id": str(v["id"]),
                     "name": v.get("name") or str(v["id"]),
                     "price": Decimal(str(v.get("price", "0"))),
+                    "category": _normalize_category(v.get("category")),
                 })
 
     combos: list[dict] = []
@@ -146,6 +167,21 @@ def _format_cart_text(cart: dict) -> str:
                 line_sum = Decimal(str(row["price"])) * int(row["qty"])
                 total += line_sum
                 lines.append(f"• {row['name']} × {row['qty']} = <b>{line_sum} грн</b>")
+                if key == "combos":
+                    grouped: dict[str, list[str]] = {}
+                    for selected in row.get("items") or []:
+                        category = _normalize_category(selected.get("category"))
+                        qty = int(selected.get("qty", 1))
+                        qty_suffix = f" × {qty}" if qty > 1 else ""
+                        grouped.setdefault(category, []).append(
+                            f"{selected.get('name') or selected.get('id')}{qty_suffix}"
+                        )
+                    for category in CATEGORY_ORDER:
+                        names = grouped.get(category)
+                        if names:
+                            lines.append(
+                                f"   • {_category_label(category)}: {', '.join(names)}"
+                            )
 
     if not has_any:
         lines.append("\nКошик порожній. Натисніть позицію в меню, щоб додати.")
@@ -156,15 +192,19 @@ def _format_cart_text(cart: dict) -> str:
     return "\n".join(lines)
 
 
+def _line_key(line: dict) -> str:
+    return str(line.get("line_id") or line["id"])
+
+
 def _change_qty(cart: dict, kind: str, entry_id: str, delta: int, catalog_lookup: dict[tuple[str, str], dict]) -> None:
     bucket_key = "items" if kind == "item" else "combos"
     entries: list[dict] = list(cart.get(bucket_key) or [])
-    target = next((x for x in entries if str(x["id"]) == str(entry_id)), None)
+    target = next((x for x in entries if _line_key(x) == str(entry_id)), None)
 
     if target:
         new_qty = int(target["qty"]) + delta
         if new_qty <= 0:
-            entries = [x for x in entries if str(x["id"]) != str(entry_id)]
+            entries = [x for x in entries if _line_key(x) != str(entry_id)]
         else:
             target["qty"] = new_qty
     elif delta > 0:
@@ -180,16 +220,48 @@ def _change_qty(cart: dict, kind: str, entry_id: str, delta: int, catalog_lookup
     cart[bucket_key] = entries
 
 
+def _add_combo_line(cart: dict, combo: dict, selected_items: list[dict]) -> None:
+    entries: list[dict] = list(cart.get("combos") or [])
+    used_keys = {_line_key(entry) for entry in entries}
+    sequence = len(entries) + 1
+    line_id = f"{combo['id']}#{sequence}"
+    while line_id in used_keys:
+        sequence += 1
+        line_id = f"{combo['id']}#{sequence}"
+
+    entries.append({
+        "id": str(combo["id"]),
+        "line_id": line_id,
+        "name": combo["name"],
+        "price": str(combo["price"]),
+        "qty": 1,
+        "items": selected_items,
+    })
+    cart["combos"] = entries
+
+
 def _menu_keyboard(items: list[dict], combos: list[dict], cart: dict) -> dict:
     rows: list[list[dict]] = []
     item_qty_map = {str(x["id"]): x["qty"] for x in cart.get("items", [])}
-    combo_qty_map = {str(x["id"]): x["qty"] for x in cart.get("combos", [])}
+    combo_qty_map: dict[str, int] = {}
+    for line in cart.get("combos", []):
+        combo_id = str(line["id"])
+        combo_qty_map[combo_id] = combo_qty_map.get(combo_id, 0) + int(line.get("qty", 0))
 
+    grouped_items: dict[str, list[dict]] = {}
     for item in items:
-        item_id = str(item["id"])
-        in_cart = item_qty_map.get(item_id, 0)
-        badge = f" ({in_cart} шт)" if in_cart else ""
-        rows.append([{"text": f"🍕 {item['name']} — {item['price']} грн{badge}", "callback_data": f"add:item:{item_id}"}])
+        grouped_items.setdefault(_normalize_category(item.get("category")), []).append(item)
+
+    for category in CATEGORY_ORDER:
+        category_items = grouped_items.get(category) or []
+        if not category_items:
+            continue
+        rows.append([{"text": f"— {_category_label(category)} —", "callback_data": "noop"}])
+        for item in category_items:
+            item_id = str(item["id"])
+            in_cart = item_qty_map.get(item_id, 0)
+            badge = f" ({in_cart} шт)" if in_cart else ""
+            rows.append([{"text": f"🍕 {item['name']} — {item['price']} грн{badge}", "callback_data": f"add:item:{item_id}"}])
 
     for combo in combos:
         combo_id = str(combo["id"])
@@ -205,17 +277,105 @@ def _menu_keyboard(items: list[dict], combos: list[dict], cart: dict) -> dict:
     return {"inline_keyboard": rows}
 
 
+def _combo_selected_items(draft: dict, items: list[dict]) -> list[dict]:
+    selected: list[dict] = []
+    selections = draft.get("selections") or {}
+    for category in CATEGORY_ORDER:
+        item_id = selections.get(category)
+        if not item_id:
+            continue
+        meta = next((item for item in items if str(item["id"]) == str(item_id)), None)
+        if not meta:
+            continue
+        selected.append({
+            "id": str(meta["id"]),
+            "name": meta["name"],
+            "price": str(meta["price"]),
+            "category": category,
+            "qty": 1,
+        })
+    return selected
+
+
+def _combo_text(combo: dict, draft: dict, items: list[dict]) -> str:
+    selections = draft.get("selections") or {}
+    lines = [
+        f"📦 <b>{combo['name']}</b>",
+        f"💰 Фіксована ціна: <b>{combo['price']} грн</b>",
+        "",
+        "Оберіть страви з категорій (по одній страві на категорію):",
+    ]
+    for category in CATEGORY_ORDER:
+        category_items = [item for item in items if _normalize_category(item.get("category")) == category]
+        if not category_items:
+            continue
+        selected_id = selections.get(category)
+        selected = next(
+            (item for item in category_items if str(item["id"]) == str(selected_id)),
+            None,
+        )
+        value = selected["name"] if selected else "не обрано"
+        lines.append(f"• {_category_label(category)}: <b>{value}</b>")
+    if not any(selections.values()):
+        lines.append("\n<i>Оберіть хоча б одну страву, щоб додати комбо до кошика.</i>")
+    return "\n".join(lines)
+
+
+def _combo_categories_keyboard(combo: dict, draft: dict, items: list[dict]) -> dict:
+    rows: list[list[dict]] = []
+    selections = draft.get("selections") or {}
+    combo_id = str(combo["id"])
+
+    for category in CATEGORY_ORDER:
+        category_items = [item for item in items if _normalize_category(item.get("category")) == category]
+        if not category_items:
+            continue
+        selected_id = selections.get(category)
+        selected = next(
+            (item for item in category_items if str(item["id"]) == str(selected_id)),
+            None,
+        )
+        label = selected["name"] if selected else "обрати"
+        rows.append([{
+            "text": f"{_category_label(category)}: {label}",
+            "callback_data": f"cbo:c:{combo_id}:{category}",
+        }])
+
+    rows.append([{"text": "✅ Додати комбо до кошика", "callback_data": f"cbo:a:{combo_id}"}])
+    rows.append([{"text": "⬅️ До меню", "callback_data": "cbo:x"}])
+    return {"inline_keyboard": rows}
+
+
+def _combo_items_keyboard(combo: dict, category: str, items: list[dict], draft: dict) -> dict:
+    rows: list[list[dict]] = []
+    selections = draft.get("selections") or {}
+    selected_id = selections.get(category)
+    combo_id = str(combo["id"])
+
+    for item in items:
+        if _normalize_category(item.get("category")) != category:
+            continue
+        prefix = "✅ " if str(item["id"]) == str(selected_id) else ""
+        rows.append([{
+            "text": f"{prefix}{item['name']} — {item['price']} грн",
+            "callback_data": f"cbo:p:{combo_id}:{item['id']}",
+        }])
+
+    rows.append([{"text": "⬅️ Назад до категорій", "callback_data": f"cbo:o:{combo_id}"}])
+    return {"inline_keyboard": rows}
+
+
 def _cart_keyboard(cart: dict) -> dict:
     rows: list[list[dict]] = []
     for line in cart.get("items", []):
-        line_id = str(line["id"])
+        line_id = _line_key(line)
         rows.append([
             {"text": f"➖ {line['name']}", "callback_data": f"dec:item:{line_id}"},
             {"text": f"{line['qty']} шт", "callback_data": "noop"},
             {"text": "➕", "callback_data": f"inc:item:{line_id}"},
         ])
     for line in cart.get("combos", []):
-        line_id = str(line["id"])
+        line_id = _line_key(line)
         rows.append([
             {"text": f"➖ {line['name']}", "callback_data": f"dec:combo:{line_id}"},
             {"text": f"{line['qty']} шт", "callback_data": "noop"},
@@ -301,7 +461,12 @@ async def main() -> None:
             cart = _empty_cart(menu_id=menu_id, menu_date=menu_date)
 
         catalog_cache = {
-            ("item", x["id"]): {"id": x["id"], "name": x["name"], "price": str(x["price"])}
+            ("item", x["id"]): {
+                "id": x["id"],
+                "name": x["name"],
+                "price": str(x["price"]),
+                "category": _normalize_category(x.get("category")),
+            }
             for x in items
         }
         catalog_cache.update({
@@ -311,6 +476,9 @@ async def main() -> None:
 
         sess["cart"] = cart
         sess["catalog_cache"] = catalog_cache
+        sess["items"] = items
+        sess["combos"] = combos
+        sess.pop("combo_draft", None)
         for k in ("delivery_type", "delivery_run_id", "delivery_address", "phone_number"):
             sess.pop(k, None)
 
@@ -335,8 +503,25 @@ async def main() -> None:
             return
 
         order_data: dict = {}
-        order_items = {str(x["id"]): int(x["qty"]) for x in (cart.get("items") or [])}
-        order_combos = {str(x["id"]): int(x["qty"]) for x in (cart.get("combos") or [])}
+        order_items = [
+            {"id": str(item["id"]), "qty": int(item["qty"])}
+            for item in (cart.get("items") or [])
+        ]
+        order_combos: list[dict] = []
+        for line in cart.get("combos") or []:
+            selected_items = []
+            for selected in line.get("items") or []:
+                selected_items.append({
+                    "id": str(selected["id"]),
+                    "qty": int(selected.get("qty", 1)),
+                    "category": _normalize_category(selected.get("category")),
+                })
+            order_combos.append({
+                "id": str(line["id"]),
+                "qty": int(line["qty"]),
+                "price": str(line["price"]),
+                "items": selected_items,
+            })
         if order_items:
             order_data["items"] = order_items
         if order_combos:
@@ -467,16 +652,139 @@ async def main() -> None:
                 if data_str.startswith("add:"):
                     _, kind, entry_id = data_str.split(":", 2)
                     cart = sess.get("cart") or _empty_cart()
+                    if kind == "combo":
+                        items = sess.get("items") or []
+                        combos = sess.get("combos") or []
+                        if not items or not combos:
+                            try:
+                                raw_menu = await api.get_menu(menu_date=cart.get("menu_date"))
+                                items, combos, menu_id, menu_date = _extract_menu_catalog(raw_menu)
+                                if cart.get("daily_menu_id") is None:
+                                    cart["daily_menu_id"] = menu_id
+                                    cart["menu_date"] = menu_date
+                                sess["items"] = items
+                                sess["combos"] = combos
+                            except Exception:
+                                await tg.answer_callback(cb_id, "Не вдалося завантажити меню", show_alert=True)
+                                continue
+                        combo = next((x for x in combos if str(x["id"]) == str(entry_id)), None)
+                        if not combo:
+                            await tg.answer_callback(cb_id, "Комбо не знайдено", show_alert=True)
+                            continue
+                        if not items:
+                            await tg.answer_callback(cb_id, "У меню немає страв для вибору", show_alert=True)
+                            continue
+                        draft = {"combo_id": str(combo["id"]), "selections": {}}
+                        sess["combo_draft"] = draft
+                        sess["cart"] = cart
+                        await tg.edit_message(
+                            chat_id,
+                            message_id,
+                            _combo_text(combo, draft, items),
+                            reply_markup=_combo_categories_keyboard(combo, draft, items),
+                        )
+                        await tg.answer_callback(cb_id)
+                        continue
+
                     catalog_cache = sess.get("catalog_cache") or {}
                     _change_qty(cart, kind, entry_id, delta=1, catalog_lookup=catalog_cache)
                     sess["cart"] = cart
                     try:
                         raw_menu = await api.get_menu(menu_date=cart.get("menu_date"))
                         items, combos, _, _ = _extract_menu_catalog(raw_menu)
+                        sess["items"] = items
+                        sess["combos"] = combos
                         await tg.edit_reply_markup(chat_id, message_id, _menu_keyboard(items, combos, cart))
                     except Exception:
                         pass
                     await tg.answer_callback(cb_id, "Додано до кошика")
+                    continue
+
+                if data_str.startswith("cbo:"):
+                    parts = data_str.split(":")
+                    action = parts[1] if len(parts) > 1 else ""
+                    items = sess.get("items") or []
+                    combos = sess.get("combos") or []
+                    cart = sess.get("cart") or _empty_cart()
+
+                    if action == "x":
+                        sess.pop("combo_draft", None)
+                        await show_menu(chat_id, message_id=message_id)
+                        await tg.answer_callback(cb_id)
+                        continue
+
+                    if len(parts) < 3:
+                        await tg.answer_callback(cb_id)
+                        continue
+
+                    combo_id = parts[2]
+                    combo = next((x for x in combos if str(x["id"]) == str(combo_id)), None)
+                    if not combo:
+                        await tg.answer_callback(cb_id, "Комбо не знайдено", show_alert=True)
+                        continue
+
+                    draft = sess.get("combo_draft")
+                    if not draft or str(draft.get("combo_id")) != str(combo_id):
+                        draft = {"combo_id": str(combo_id), "selections": {}}
+                    draft.setdefault("selections", {})
+                    sess["combo_draft"] = draft
+
+                    if action == "o":
+                        await tg.edit_message(
+                            chat_id,
+                            message_id,
+                            _combo_text(combo, draft, items),
+                            reply_markup=_combo_categories_keyboard(combo, draft, items),
+                        )
+                        await tg.answer_callback(cb_id)
+                        continue
+
+                    if action == "c" and len(parts) >= 4:
+                        category = _normalize_category(parts[3])
+                        await tg.edit_message(
+                            chat_id,
+                            message_id,
+                            _combo_text(combo, draft, items),
+                            reply_markup=_combo_items_keyboard(combo, category, items, draft),
+                        )
+                        await tg.answer_callback(cb_id)
+                        continue
+
+                    if action == "p" and len(parts) >= 4:
+                        item_id = parts[3]
+                        item = next((x for x in items if str(x["id"]) == str(item_id)), None)
+                        if not item:
+                            await tg.answer_callback(cb_id, "Страву не знайдено", show_alert=True)
+                            continue
+                        category = _normalize_category(item.get("category"))
+                        draft["selections"][category] = str(item_id)
+                        sess["combo_draft"] = draft
+                        await tg.edit_message(
+                            chat_id,
+                            message_id,
+                            _combo_text(combo, draft, items),
+                            reply_markup=_combo_categories_keyboard(combo, draft, items),
+                        )
+                        await tg.answer_callback(cb_id, "Страву обрано")
+                        continue
+
+                    if action == "a":
+                        selected_items = _combo_selected_items(draft, items)
+                        if not selected_items:
+                            await tg.answer_callback(
+                                cb_id,
+                                "Оберіть хоча б одну страву для комбо",
+                                show_alert=True,
+                            )
+                            continue
+                        _add_combo_line(cart, combo, selected_items)
+                        sess["cart"] = cart
+                        sess.pop("combo_draft", None)
+                        await show_menu(chat_id, message_id=message_id)
+                        await tg.answer_callback(cb_id, "Комбо додано до кошика")
+                        continue
+
+                    await tg.answer_callback(cb_id)
                     continue
 
                 if data_str == "cart:open":

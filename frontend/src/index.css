@@ -553,6 +553,24 @@ input[type="checkbox"] {
   margin-bottom: 10px;
 }
 
+.menu-table th,
+.menu-table td {
+  padding: 10px 12px;
+}
+
+.menu-table td input[type="text"] {
+  width: 100%;
+  min-width: 140px;
+}
+
+.menu-table td input[type="number"] {
+  width: 90px;
+}
+
+.menu-table td .menu-category-select {
+  min-width: 200px;
+}
+
 .empty-hint {
   margin: 0;
   padding: 6px 0;

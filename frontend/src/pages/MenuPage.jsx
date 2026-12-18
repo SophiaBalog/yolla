@@ -1,6 +1,17 @@
 import { useCallback, useEffect, useState } from "react";
 import { api } from "../api/client";
 
+const CATEGORIES = [
+  { key: "first", label: "Перші страви" },
+  { key: "salads", label: "Салати" },
+  { key: "main", label: "Другі страви / Основні" },
+  { key: "sides", label: "Гарніри" },
+  { key: "drinks", label: "Напої" },
+  { key: "other", label: "Інше" },
+];
+
+const CATEGORY_KEYS = new Set(CATEGORIES.map((category) => category.key));
+
 const GROUPS = [
   { key: "items", title: "Страви", addLabel: "Додати страву" },
   { key: "combos", title: "Комбо", addLabel: "Додати комбо" },
@@ -10,7 +21,11 @@ function emptyForm() {
   return { isActive: true, items: [], combos: [] };
 }
 
-function rowsFromGroup(group) {
+function normalizeCategory(value) {
+  return CATEGORY_KEYS.has(value) ? value : "other";
+}
+
+function rowsFromGroup(group, { withCategory = false } = {}) {
   if (!group || typeof group !== "object" || Array.isArray(group)) return [];
 
   return Object.entries(group).map(([id, value]) => {
@@ -19,6 +34,7 @@ function rowsFromGroup(group) {
         id,
         name: id,
         price: value === undefined || value === null ? "" : String(value),
+        category: "other",
       };
     }
 
@@ -26,6 +42,7 @@ function rowsFromGroup(group) {
       id,
       name: String(value.name ?? value.title ?? id),
       price: value.price === undefined || value.price === null ? "" : String(value.price),
+      category: withCategory ? normalizeCategory(value.category) : "other",
     };
   });
 }
@@ -38,17 +55,21 @@ function formFromMenu(menu) {
 
   return {
     isActive: Boolean(menu.is_active),
-    items: rowsFromGroup(data.items),
+    items: rowsFromGroup(data.items, { withCategory: true }),
     combos: rowsFromGroup(data.combos),
   };
 }
 
-function groupFromRows(rows) {
+function groupFromRows(rows, { withCategory = false } = {}) {
   const group = {};
   rows.forEach((row) => {
     const id = String(row.id).trim();
     if (!id) return;
-    group[id] = { name: row.name.trim(), price: Number(row.price) };
+    const entry = { name: row.name.trim(), price: Number(row.price) };
+    if (withCategory) {
+      entry.category = normalizeCategory(row.category);
+    }
+    group[id] = entry;
   });
   return group;
 }
@@ -128,7 +149,12 @@ export default function MenuPage({ selectedDate, onNotify }) {
       ...prev,
       [groupKey]: [
         ...prev[groupKey],
-        { id: nextRowId(prev[groupKey]), name: "", price: "" },
+        {
+          id: nextRowId(prev[groupKey]),
+          name: "",
+          price: "",
+          category: "other",
+        },
       ],
     }));
   };
@@ -155,7 +181,7 @@ export default function MenuPage({ selectedDate, onNotify }) {
       menu_date: selectedDate,
       is_active: form.isActive,
       menu_data: {
-        items: groupFromRows(form.items),
+        items: groupFromRows(form.items, { withCategory: true }),
         combos: groupFromRows(form.combos),
       },
     };
@@ -219,73 +245,95 @@ export default function MenuPage({ selectedDate, onNotify }) {
           </label>
         </div>
 
-        {GROUPS.map(({ key, title, addLabel }) => (
-          <div className="menu-group" key={key}>
-            <div className="menu-group-head">
-              <h3>{title}</h3>
-              <button
-                type="button"
-                className="btn-secondary small"
-                onClick={() => addRow(key)}
-              >
-                {addLabel}
-              </button>
-            </div>
+        {GROUPS.map(({ key, title, addLabel }) => {
+          const isItems = key === "items";
 
-            {form[key].length === 0 ? (
-              <p className="muted empty-hint">Позицій немає.</p>
-            ) : (
-              <div className="table-wrap">
-                <table className="orders-table">
-                  <thead>
-                    <tr>
-                      <th>Назва</th>
-                      <th>Ціна, грн</th>
-                      <th />
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {form[key].map((row, index) => (
-                      <tr key={row.id}>
-                        <td>
-                          <input
-                            type="text"
-                            placeholder="Назва"
-                            value={row.name}
-                            onChange={(e) =>
-                              updateRow(key, index, "name", e.target.value)
-                            }
-                          />
-                        </td>
-                        <td>
-                          <input
-                            type="number"
-                            min="0"
-                            step="0.01"
-                            placeholder="0.00"
-                            value={row.price}
-                            onChange={(e) =>
-                              updateRow(key, index, "price", e.target.value)
-                            }
-                          />
-                        </td>
-                        <td>
-                          <button
-                            type="button"
-                            className="btn-secondary small"
-                            onClick={() => removeRow(key, index)}
-                          >
-                            Видалити
-                          </button>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
+          return (
+            <div className="menu-group" key={key}>
+              <div className="menu-group-head">
+                <h3>{title}</h3>
+                <button
+                  type="button"
+                  className="btn-secondary small"
+                  onClick={() => addRow(key)}
+                >
+                  {addLabel}
+                </button>
               </div>
-            )}
-          </div>
-        ))}
+
+              {form[key].length === 0 ? (
+                <p className="muted empty-hint">Позицій немає.</p>
+              ) : (
+                <div className="table-wrap">
+                  <table className="orders-table menu-table">
+                    <thead>
+                      <tr>
+                        <th>Назва</th>
+                        {isItems && <th>Категорія</th>}
+                        <th>Ціна, грн</th>
+                        <th />
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {form[key].map((row, index) => (
+                        <tr key={row.id}>
+                          <td>
+                            <input
+                              type="text"
+                              placeholder="Назва"
+                              value={row.name}
+                              onChange={(e) =>
+                                updateRow(key, index, "name", e.target.value)
+                              }
+                            />
+                          </td>
+                          {isItems && (
+                            <td>
+                              <select
+                                className="menu-category-select"
+                                value={normalizeCategory(row.category)}
+                                onChange={(e) =>
+                                  updateRow(key, index, "category", e.target.value)
+                                }
+                              >
+                                {CATEGORIES.map((category) => (
+                                  <option key={category.key} value={category.key}>
+                                    {category.label}
+                                  </option>
+                                ))}
+                              </select>
+                            </td>
+                          )}
+                          <td>
+                            <input
+                              type="number"
+                              min="0"
+                              step="0.01"
+                              placeholder="0.00"
+                              value={row.price}
+                              onChange={(e) =>
+                                updateRow(key, index, "price", e.target.value)
+                              }
+                            />
+                          </td>
+                          <td>
+                            <button
+                              type="button"
+                              className="btn-secondary small"
+                              onClick={() => removeRow(key, index)}
+                            >
+                              Видалити
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          );
+        })}
 
         <div className="form-actions">
           <button type="submit" className="btn-primary" disabled={saving}>
