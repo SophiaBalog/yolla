@@ -39,7 +39,7 @@ export default function App() {
 
       <div className="main-wrap">
         <header className="topbar">
-          <div>
+          <div className="topbar-context">
             <strong>Львів · Єдина система замовлень</strong>
           </div>
           <div className="topbar-right">

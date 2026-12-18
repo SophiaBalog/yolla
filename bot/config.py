@@ -20,6 +20,6 @@ def load_config() -> BotConfig:
         raise RuntimeError("Не задано TELEGRAM_BOT_TOKEN у .env або змінних оточення.")
     return BotConfig(
         bot_token=token,
-        api_base_url=os.getenv("BACKEND_API_URL", "http://127.0.0.1:8000/api/v1").strip().rstrip("/"),
+        api_base_url=os.getenv("VITE_API_BASE_URL", "http://127.0.0.1:8000/api/v1").strip().rstrip("/"),
         bot_api_token=os.getenv("BOT_API_TOKEN", "").strip(),
     )

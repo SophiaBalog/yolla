@@ -194,92 +194,100 @@ export default function MenuPage({ selectedDate, onNotify }) {
 
       {error && <div className="error-box">{error}</div>}
 
-      <form className="card" onSubmit={handleSave}>
-        <h2>Меню на {selectedDate}</h2>
-        <p className="muted">
-          {loading
-            ? "Завантаження..."
-            : menu
-              ? `ID #${menu.daily_menu_id} · статус: ${form.isActive ? "активне" : "неактивне"}`
-              : "Меню на цю дату ще не створене. Заповни позиції та збережи."}
-        </p>
+      <form className="card menu-form" onSubmit={handleSave}>
+        <div className="card-head">
+          <div>
+            <h2>Меню на {selectedDate}</h2>
+            <p className="muted">
+              {loading
+                ? "Завантаження..."
+                : menu
+                  ? `ID #${menu.daily_menu_id} · статус: ${form.isActive ? "активне" : "неактивне"}`
+                  : "Меню на цю дату ще не створене. Заповни позиції та збережи."}
+            </p>
+          </div>
 
-        <label>
-          <input
-            type="checkbox"
-            checked={form.isActive}
-            onChange={(e) =>
-              setForm((prev) => ({ ...prev, isActive: e.target.checked }))
-            }
-          />{" "}
-          Активне меню
-        </label>
+          <label className="toggle-label">
+            <input
+              type="checkbox"
+              checked={form.isActive}
+              onChange={(e) =>
+                setForm((prev) => ({ ...prev, isActive: e.target.checked }))
+              }
+            />
+            Активне меню
+          </label>
+        </div>
 
         {GROUPS.map(({ key, title, addLabel }) => (
-          <div key={key}>
-            <h3>{title}</h3>
-            {form[key].length === 0 ? (
-              <p className="muted">Позицій немає.</p>
-            ) : (
-              <table className="orders-table">
-                <thead>
-                  <tr>
-                    <th>Назва</th>
-                    <th>Ціна, грн</th>
-                    <th />
-                  </tr>
-                </thead>
-                <tbody>
-                  {form[key].map((row, index) => (
-                    <tr key={row.id}>
-                      <td>
-                        <input
-                          type="text"
-                          placeholder="Назва"
-                          value={row.name}
-                          onChange={(e) =>
-                            updateRow(key, index, "name", e.target.value)
-                          }
-                        />
-                      </td>
-                      <td>
-                        <input
-                          type="number"
-                          min="0"
-                          step="0.01"
-                          placeholder="0.00"
-                          value={row.price}
-                          onChange={(e) =>
-                            updateRow(key, index, "price", e.target.value)
-                          }
-                        />
-                      </td>
-                      <td>
-                        <button
-                          type="button"
-                          className="btn-secondary"
-                          onClick={() => removeRow(key, index)}
-                        >
-                          Видалити
-                        </button>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            )}
+          <div className="menu-group" key={key}>
+            <div className="menu-group-head">
+              <h3>{title}</h3>
+              <button
+                type="button"
+                className="btn-secondary small"
+                onClick={() => addRow(key)}
+              >
+                {addLabel}
+              </button>
+            </div>
 
-            <button
-              type="button"
-              className="btn-secondary"
-              onClick={() => addRow(key)}
-            >
-              {addLabel}
-            </button>
+            {form[key].length === 0 ? (
+              <p className="muted empty-hint">Позицій немає.</p>
+            ) : (
+              <div className="table-wrap">
+                <table className="orders-table">
+                  <thead>
+                    <tr>
+                      <th>Назва</th>
+                      <th>Ціна, грн</th>
+                      <th />
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {form[key].map((row, index) => (
+                      <tr key={row.id}>
+                        <td>
+                          <input
+                            type="text"
+                            placeholder="Назва"
+                            value={row.name}
+                            onChange={(e) =>
+                              updateRow(key, index, "name", e.target.value)
+                            }
+                          />
+                        </td>
+                        <td>
+                          <input
+                            type="number"
+                            min="0"
+                            step="0.01"
+                            placeholder="0.00"
+                            value={row.price}
+                            onChange={(e) =>
+                              updateRow(key, index, "price", e.target.value)
+                            }
+                          />
+                        </td>
+                        <td>
+                          <button
+                            type="button"
+                            className="btn-secondary small"
+                            onClick={() => removeRow(key, index)}
+                          >
+                            Видалити
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
           </div>
         ))}
 
-        <div className="msg-actions">
+        <div className="form-actions">
           <button type="submit" className="btn-primary" disabled={saving}>
             {saving
               ? "Збереження..."

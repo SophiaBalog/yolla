@@ -34,7 +34,9 @@ export default function MessagesList({
                 #{mid} · {msg.source_bot || "bot"}
               </strong>
               <span className="muted">Відправник: {msg.sender_external_id || "—"}</span>
-              <span className="badge">{STATUS_LABELS[msg.status] || msg.status}</span>
+              <span className={`badge badge-${msg.status || "default"}`}>
+                {STATUS_LABELS[msg.status] || msg.status}
+              </span>
             </div>
 
             <div className="msg-text">{msg.raw_text || "(текст відсутній)"}</div>
