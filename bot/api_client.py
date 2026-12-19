@@ -28,6 +28,23 @@ class BackendApiClient:
             resp.raise_for_status()
             return resp.json()
 
+    async def get_customers(self, telegram_id: str | None = None) -> list[dict] | dict:
+        params = {"telegram_id": telegram_id} if telegram_id else {}
+        async with httpx.AsyncClient(timeout=self.timeout) as client:
+            resp = await client.get(
+                f"{self.base_url}/customers/", params=params, headers=self.headers
+            )
+            resp.raise_for_status()
+            return resp.json()
+
+    async def upsert_customer(self, payload: dict) -> tuple[int, dict]:
+        async with httpx.AsyncClient(timeout=self.timeout) as client:
+            resp = await client.post(
+                f"{self.base_url}/customers/", json=payload, headers=self.headers
+            )
+            data = resp.json() if resp.content else {}
+            return resp.status_code, data
+
     async def create_order(self, payload: dict) -> tuple[int, dict]:
         async with httpx.AsyncClient(timeout=self.timeout) as client:
             resp = await client.post(f"{self.base_url}/orders/", json=payload, headers=self.headers)

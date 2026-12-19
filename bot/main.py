@@ -261,7 +261,7 @@ def _menu_keyboard(items: list[dict], combos: list[dict], cart: dict) -> dict:
             item_id = str(item["id"])
             in_cart = item_qty_map.get(item_id, 0)
             badge = f" ({in_cart} шт)" if in_cart else ""
-            rows.append([{"text": f"🍕 {item['name']} — {item['price']} грн{badge}", "callback_data": f"add:item:{item_id}"}])
+            rows.append([{"text": f"{item['name']} — {item['price']} грн{badge}", "callback_data": f"add:item:{item_id}"}])
 
     for combo in combos:
         combo_id = str(combo["id"])
@@ -426,11 +426,38 @@ def _payment_keyboard() -> dict:
 
 
 def _normalize_phone(raw: str) -> str | None:
-    cleaned = re.sub(r"[^\d+]", "", raw.strip())
-    digits = re.sub(r"\D", "", cleaned)
-    if len(digits) < 10 or len(digits) > 15:
+    """Нормалізує український номер до формату +380XXXXXXXXX."""
+    if not isinstance(raw, str) or not raw.strip():
         return None
-    return cleaned if cleaned.startswith("+") else f"+{digits}"
+
+    digits = re.sub(r"\D", "", raw)
+    if not digits:
+        return None
+
+    if len(digits) == 12 and digits.startswith("380"):
+        normalized = f"+{digits}"
+    elif len(digits) == 11 and digits.startswith("80"):
+        normalized = f"+3{digits}"
+    elif len(digits) == 10 and digits.startswith("0"):
+        normalized = f"+38{digits}"
+    elif len(digits) == 9:
+        normalized = f"+380{digits}"
+    else:
+        return None
+
+    return normalized if re.fullmatch(r"\+380\d{9}", normalized) else None
+
+
+def _phone_keyboard() -> dict:
+    return {
+        "keyboard": [[{"text": "📱 Надіслати мій номер", "request_contact": True}]],
+        "resize_keyboard": True,
+        "one_time_keyboard": True,
+    }
+
+
+def _hide_keyboard() -> dict:
+    return {"remove_keyboard": True}
 
 
 async def main() -> None:
@@ -442,6 +469,73 @@ async def main() -> None:
 
     def get_session(chat_id: int) -> dict:
         return sessions.setdefault(chat_id, {})
+
+    def user_identity(user: dict | None, chat_id: int) -> tuple[str, str | None]:
+        telegram_id = str(user.get("id", chat_id)) if user else str(chat_id)
+        full_name = None
+        if user:
+            parts = [p for p in (user.get("first_name"), user.get("last_name")) if p]
+            full_name = " ".join(parts) or user.get("username")
+        return telegram_id, full_name
+
+    async def load_known_phone(telegram_id: str) -> str | None:
+        try:
+            customers = await api.get_customers(telegram_id=telegram_id)
+        except Exception:
+            return None
+
+        if isinstance(customers, dict):
+            customers = customers.get("results") or []
+        if not isinstance(customers, list):
+            return None
+
+        for customer in customers:
+            if not isinstance(customer, dict):
+                continue
+            phone = _normalize_phone(customer.get("phone_number") or "")
+            if phone:
+                return phone
+        return None
+
+    async def prompt_phone(chat_id: int) -> None:
+        get_session(chat_id)["awaiting_phone"] = True
+        await tg.send_message(
+            chat_id,
+            "Поділіться номером телефону кнопкою нижче або введіть його вручну "
+            "у форматі <b>+380XXXXXXXXX</b>.",
+            reply_markup=_phone_keyboard(),
+        )
+
+    async def save_phone(chat_id: int, user: dict | None, phone: str) -> None:
+        sess = get_session(chat_id)
+        sess["phone_number"] = phone
+        sess.pop("awaiting_phone", None)
+
+        telegram_id, full_name = user_identity(user, chat_id)
+        payload: dict = {"telegram_id": telegram_id, "phone_number": phone}
+        if full_name:
+            payload["full_name"] = full_name
+        try:
+            await api.upsert_customer(payload)
+        except Exception:
+            pass
+
+        await tg.send_message(
+            chat_id,
+            f"✅ Номер телефону збережено: <b>{phone}</b>",
+            reply_markup=_hide_keyboard(),
+        )
+        if sess.get("delivery_type"):
+            await tg.send_message(
+                chat_id,
+                "Оберіть спосіб оплати:",
+                reply_markup=_payment_keyboard(),
+            )
+        else:
+            await tg.send_message(
+                chat_id,
+                "Тепер можете відкрити меню командою /menu.",
+            )
 
     async def show_menu(chat_id: int, message_id: int | None = None) -> None:
         try:
@@ -479,7 +573,7 @@ async def main() -> None:
         sess["items"] = items
         sess["combos"] = combos
         sess.pop("combo_draft", None)
-        for k in ("delivery_type", "delivery_run_id", "delivery_address", "phone_number"):
+        for k in ("delivery_type", "delivery_run_id", "delivery_address"):
             sess.pop(k, None)
 
         header = "🍽 <b>Меню «Піца Йола» (Львів)</b>"
@@ -581,20 +675,66 @@ async def main() -> None:
             if "message" in upd:
                 msg = upd["message"]
                 chat_id = int(msg["chat"]["id"])
-                text = (msg.get("text") or "").strip()
                 user = msg.get("from")
+                contact = msg.get("contact")
 
+                if contact:
+                    contact_user_id = contact.get("user_id")
+                    if (
+                        user
+                        and contact_user_id is not None
+                        and str(contact_user_id) != str(user.get("id"))
+                    ):
+                        await tg.send_message(
+                            chat_id,
+                            "Надішліть, будь ласка, свій номер телефону кнопкою нижче.",
+                            reply_markup=_phone_keyboard(),
+                        )
+                        continue
+
+                    normalized = _normalize_phone(contact.get("phone_number") or "")
+                    if not normalized:
+                        await tg.send_message(
+                            chat_id,
+                            "Не вдалося розпізнати номер. Надішліть контакт ще раз або "
+                            "введіть номер у форматі <b>+380XXXXXXXXX</b>.",
+                            reply_markup=_phone_keyboard(),
+                        )
+                        continue
+
+                    await save_phone(chat_id, user, normalized)
+                    continue
+
+                text = (msg.get("text") or "").strip()
                 if not text:
                     continue
 
                 if text.startswith("/start"):
-                    sessions[chat_id] = {}
-                    await tg.send_message(
-                        chat_id,
+                    previous = sessions.get(chat_id) or {}
+                    known_phone = previous.get("phone_number")
+                    sessions[chat_id] = (
+                        {"phone_number": known_phone} if known_phone else {}
+                    )
+                    telegram_id, _ = user_identity(user, chat_id)
+                    if not known_phone:
+                        known_phone = await load_known_phone(telegram_id)
+                        if known_phone:
+                            get_session(chat_id)["phone_number"] = known_phone
+
+                    greeting = (
                         "Привіт! Це бот <b>«Піца Йола» (Львів)</b>.\n"
                         "Команда /menu — відкрити меню та зібрати кошик.\n"
-                        "Якщо напишете довільне повідомлення — передам його адміністратору.",
+                        "Якщо напишете довільне повідомлення — передам його адміністратору."
                     )
+                    if known_phone:
+                        await tg.send_message(
+                            chat_id,
+                            f"{greeting}\n\nВаш номер телефону: <b>{known_phone}</b>.",
+                            reply_markup=_hide_keyboard(),
+                        )
+                    else:
+                        await tg.send_message(chat_id, greeting)
+                        await prompt_phone(chat_id)
                     continue
 
                 if text.startswith("/menu"):
@@ -611,16 +751,30 @@ async def main() -> None:
                         await tg.send_message(chat_id, "Адреса занадто коротка. Введіть коректну адресу доставки:")
                         continue
                     sess["delivery_address"] = text
-                    await tg.send_message(chat_id, "Введіть номер телефону для зв'язку (наприклад, +380671234567):")
+                    if phone_number:
+                        await tg.send_message(
+                            chat_id,
+                            "Оберіть спосіб оплати:",
+                            reply_markup=_payment_keyboard(),
+                        )
+                    else:
+                        await prompt_phone(chat_id)
                     continue
 
-                if delivery_type in ("delivery", "pickup") and not phone_number:
+                if not phone_number and (
+                    sess.get("awaiting_phone")
+                    or delivery_type in ("delivery", "pickup")
+                ):
                     normalized = _normalize_phone(text)
                     if not normalized:
-                        await tg.send_message(chat_id, "Некоректний номер телефону. Введіть номер у форматі +380XXXXXXXXX:")
+                        await tg.send_message(
+                            chat_id,
+                            "Некоректний номер телефону. Надішліть номер кнопкою нижче "
+                            "або введіть у форматі <b>+380XXXXXXXXX</b>.",
+                            reply_markup=_phone_keyboard(),
+                        )
                         continue
-                    sess["phone_number"] = normalized
-                    await tg.send_message(chat_id, "Оберіть спосіб оплати:", reply_markup=_payment_keyboard())
+                    await save_phone(chat_id, user, normalized)
                     continue
 
                 payload = {
@@ -844,7 +998,20 @@ async def main() -> None:
                         sess["delivery_type"] = "pickup"
                         sess.pop("delivery_run_id", None)
                         sess.pop("delivery_address", None)
-                        await tg.edit_message(chat_id, message_id, "Введіть номер телефону для зв'язку (наприклад, +380671234567):")
+                        if sess.get("phone_number"):
+                            await tg.edit_message(
+                                chat_id,
+                                message_id,
+                                "Оберіть спосіб оплати:",
+                                reply_markup=_payment_keyboard(),
+                            )
+                        else:
+                            await tg.edit_message(
+                                chat_id,
+                                message_id,
+                                "Щоб продовжити, надішліть номер телефону.",
+                            )
+                            await prompt_phone(chat_id)
                     await tg.answer_callback(cb_id)
                     continue
 
